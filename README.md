@@ -31,12 +31,12 @@ A second pass over redacted text changes nothing and counts nothing.
 | Kind | What it finds | Notes |
 | --- | --- | --- |
 | `jwt` | a JSON Web Token that starts with `eyJ` and has three parts | |
-| `password` | a password key and its value | The key stays. Keys: `password`, `passwords`, `passwd`, `pwd`, `passphrase` and Russian forms. An unquoted value can be `Bearer <token>`: with a digit or 8 or more characters in the token, the whole value becomes the marker. |
+| `password` | a password key and its value | The key stays. Keys: `password`, `passwords`, `passwd`, `pwd`, `passphrase` and Russian forms. Separators: `:`, `=`, two- and three-character operators such as `:=`, `==` and `=>`, a dash with spaces, and the words `is`, `was`, `это`, `такой`, also with `:` after the word. A type name `str`, `string` or `bytes` between `:` and `=` is skipped. An unquoted value can be `Bearer <token>`: with a digit or 8 or more characters in the token, the whole value becomes the marker. |
 | `iban` | an IBAN | The match must pass the mod-97 check. Groups can have one separator. |
 | `card` | a card number of 13 to 19 digits | The match must pass the Luhn check. `redact_id` does not touch it. |
 | `api_key` | a secret-like token: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `sk-`, `AKIA`, `xox[abp]-` prefixes | |
-| `private_key` | a PEM block: PKCS (`-----BEGIN ... PRIVATE KEY-----`) or PGP (`-----BEGIN PGP PRIVATE KEY BLOCK-----`) | The block runs to its `-----END ...-----` line. An unterminated block goes to the end of the text. |
-| `bearer` | the value of an `Authorization` header with `Bearer`, `Basic` or `Token`, or a value after the word `Bearer` | The prefix stays. The header form masks each value. The bare `Bearer` word is common in prose, so that form hits only when the value has 8 or more characters with a digit, or 20 or more characters. |
+| `private_key` | a PEM block: PKCS (`-----BEGIN ... PRIVATE KEY-----`) or PGP (`-----BEGIN PGP PRIVATE KEY BLOCK-----`), also the SSH2 form with four dashes | The block runs to its `-----END ...-----` line. An unterminated block goes to the end of the text. |
+| `bearer` | the value of an `Authorization` header with `Bearer`, `Basic` or `Token`, or a value after the word `Bearer` | The prefix stays. The header form masks the first value after the scheme word. The bare `Bearer` word is common in prose, so that form hits only when the value has 8 or more characters with a digit, or 20 or more characters. |
 | `telegram_token` | a Telegram bot token: 8 or more digits, `:`, 35 token characters | |
 | `url_userinfo` | `user:password@` or `token@` after `scheme://` | The scheme and `@` stay. The user can be an e-mail address. A password can hold `@`: the match takes the last `@` before `/`, white space, `<` or `>`. A query (`?`) or fragment (`#`) is not userinfo. |
 
@@ -57,13 +57,22 @@ or one of U+2010 to U+2015.
 - An unquoted password value ends at the first white space, so the later words of
   a passphrase stay. A bare `Bearer` value ends at the first character that is
   not an ASCII letter, a digit or one of `. _ ~ + / = : -`.
+- A quoted password value ends at its closing quote. Word characters glued to
+  that quote belong to the value. A quote after a backslash does not end it.
+- `password: Bearer abcdefg` (fewer than 8 characters, no digit) masks only the
+  word `Bearer`; the token stays.
+- A YAML block value (`|` or `>`) is masked up to the first white space.
+- A type name other than `str`, `string` or `bytes`, for example
+  `password: SecretStr = "x"`, becomes the value, and the real value stays.
 - An IBAN with letters or digits glued to its end is a miss, for example
   `DE89370400440532013000abc`.
 - A card number must start with 2 to 6, and its first group must have 4 or more
   digits. Other numbers stay, also when they pass the Luhn check.
 - The bare `Bearer` limit can miss a token of fewer than 8 characters, or of
-  fewer than 20 characters with no digit. An `Authorization` header with any
-  value is always a hit.
+  fewer than 20 characters with no digit. An `Authorization` header with
+  `Bearer`, `Basic` or `Token` is always a hit, but only its first value: a
+  later value after a comma can stay. Other schemes, for example `Digest`, are
+  a miss.
 - A URL userinfo hit needs an `@` after the user and password. Without `:`, the
   user part stops at `/`, `?`, `#`, `<`, `>` and white space. With `:`, the
   password stops only at `/`, white space, `<` and `>`, so a

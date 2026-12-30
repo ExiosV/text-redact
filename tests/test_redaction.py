@@ -259,6 +259,48 @@ def test_password_keys_and_spoken_separators():
     assert counts["password"] == 1
 
 
+@pytest.mark.parametrize("value", ["hunter2", '"hunter2"', "'hunter2'", '"hunter2 tail"', r'"hun\"hunter2 tail"'])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        # Operators of one, two and three characters.
+        *[f"password{op}" for op in (":", "=", ":=", "==", "===", "=>", "?=", "+=", "!=")],
+        *[f"password {op} " for op in (":", "=", ":=", "==", "===", "=>", "?=", "+=", "!=")],
+        "DB_PASSWORD := ",
+        '"password" => ',
+        # A type name between the key and the value.
+        "password: str = ",
+        "const password: string = ",
+        # A YAML block value.
+        "password: |\n  ",
+        "password: >-\r\n  ",
+        # A spoken link word with ":", "=" or a dash after it.
+        "the password is: ",
+        "password is:",
+        "password was : ",
+        "password is - ",
+        "пароль это: ",
+        "пароль такой \u2014 ",
+    ],
+)
+def test_password_separator_is_taken_in_full(prefix, value):
+    out, counts = redact(f"{prefix}{value}\nnext line")
+    assert out == f"{prefix}[REDACTED:password]\nnext line"
+    assert counts["password"] == 1
+    twice, counts2 = redact(out)
+    assert twice == out and sum(counts2.values()) == 0
+
+
+def test_password_in_json_with_escaped_quotes():
+    out, counts = redact(r'{"password": "hunter2\".secret", "user": "bob"}')
+    assert out == '{"password": [REDACTED:password], "user": "bob"}'
+    assert counts["password"] == 1
+    # A JSON document inside a JSON string.
+    out, counts = redact(r'{"body": "{\"password\": \"hunter2\"}"}')
+    assert "hunter2" not in out
+    assert counts["password"] == 1
+
+
 def test_password_value_only_skipped_when_it_is_our_whole_marker():
     out, counts = redact("password: [REDACTED:x]hunter2")
     assert "hunter2" not in out
@@ -398,6 +440,21 @@ def test_pgp_private_key_block_is_redacted():
     assert counts["private_key"] == 1
     twice, counts2 = redact(out)
     assert twice == out and sum(counts2.values()) == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "left", "right"),
+    [
+        ("SSH2 ENCRYPTED ", "---- ", " ----"),
+        ("SSH2 ENCRYPTED ", "-----", "-----"),
+        ("X9.42 DH ", "-----", "-----"),
+    ],
+)
+def test_private_key_names_with_digits_are_redacted(name, left, right):
+    kind = name + "PRIVATE KEY"
+    out, counts = redact(f"before\n{left}BEGIN {kind}{right}\nfakebody\n{left}END {kind}{right}\nafter")
+    assert out == "before\n[REDACTED:private_key]\nafter"
+    assert counts["private_key"] == 1
 
 
 def test_unterminated_private_key_block_goes_to_the_end():
@@ -657,6 +714,10 @@ def test_hostile_strings_are_fast():
     cases = {
         "jwt": "eyJ" * (size // 3),
         "password": "password" + " " * size,
+        "password_link_word": "password is" + " " * size,
+        "password_operators": "password:=" * (size // 10),
+        "password_open_quotes": 'password="\\' * (size // 11),
+        "password_escapes": 'password="' + '\\"' * (size // 2),
         "iban": "ab12 " + "word " * (size // 5),
         "iban_heads": "ab12 " * (size // 5),
         "iban_head_spaced": "DE89 3704 " * (size // 10),

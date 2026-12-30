@@ -35,21 +35,27 @@ _SEP = r"[ \u00a0\u202f\u2009\n\-\u2010-\u2015]"
 _SEP_RE = re.compile(_SEP)
 
 # The key stays. The key can be part of a longer key name such as DB_PASSWORD.
-# Separator: ":" or "=", a dash with white space around it, or a spoken link
-# word with white space around it. A quoted value ends at its closing quote.
+# Separator: an assignment or comparison operator (":", "=", ":=", "?=", "==",
+# "=>"), a dash with white space around it, or a spoken link word, also with ":"
+# or a dash after it. The operator is taken in full. Otherwise its second
+# character becomes the "value" and the secret stays. For the same reason a
+# string type name ("password: str = ...") and a YAML block sign ("|", ">") are
+# part of the separator. The quote after the key can be escaped (JSON in JSON).
+# A quoted value ends at its closing quote; an escaped quote does not end it.
 # Unquoted or unterminated text goes up to the next white space.
 _PW_KEY = r"(passphrase|passwords|password|passwd|pwd|паролем|пароля|пароли|пароль)"
+_PW_DASH = r"\s+[-\u2010-\u2015]\s+"
 _PW_SEP = (
-    r"([\"']?\s*[:=]\s*"
-    r"|\s+[-\u2010-\u2015]\s+"
-    r"|\s+(?:is|was|это|такой)\s+)"
+    r"((?:\\{0,7}[\"'])?\s*(?::\s*(?:str|string|bytes)\s*=|[:?+!]?={1,3}>?|:)\s*"
+    r"(?:[|>][+-]?\d?[ \t]*\r?\n\s*)?"
+    r"|" + _PW_DASH + r"|\s+(?:is|was|это|такой)(?:\s*[:=]\s*|" + _PW_DASH + r"|\s+))"
 )
 # Our own marker is a complete value, so a second pass does not touch the
 # punctuation after it. Word characters glued to a closing quote belong to the
 # value. A Bearer value needs 8 or more characters or a digit.
 _PW_VALUE = (
     r"(\[REDACTED:password\](?!\w)"
-    r"|\"[^\"]*\"\w*|'[^']*'\w*"
+    r"|\"[^\"\\]*(?:\\[\s\S][^\"\\]*)*\"\w*|'[^'\\]*(?:\\[\s\S][^'\\]*)*'\w*"
     r"|bearer\s+(?:[^\s]{8,}|[^\s]{0,6}\d[^\s]*)"
     r"|[^\s]+)"
 )
@@ -72,9 +78,11 @@ _API_KEY_RE = re.compile(
 
 # PEM private key block, PKCS or PGP. The code finds the END marker, or uses the
 # end of the text. The name part is a token, not one character class, so a long
-# run of letters cannot cause slow backtracking.
-_PEM_BEGIN_RE = re.compile(r"-----BEGIN (?:(?:[A-Z]+ )*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
-_PEM_END_RE = re.compile(r"-----END (?:(?:[A-Z]+ )*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
+# run of letters cannot cause slow backtracking. The name can hold digits and "."
+# (X9.42). SSH2 files use four dashes and a space.
+_PEM_NAME = r"(?:(?:[A-Z0-9.]+ )*PRIVATE KEY|PGP PRIVATE KEY BLOCK)"
+_PEM_BEGIN_RE = re.compile(r"-{4,5} ?BEGIN " + _PEM_NAME + r" ?-{4,5}")
+_PEM_END_RE = re.compile(r"-{4,5} ?END " + _PEM_NAME + r" ?-{4,5}")
 
 # Authorization header with a scheme word, and a bare Bearer word.
 # The value group is replaced. No white space run is unbounded in front of a
