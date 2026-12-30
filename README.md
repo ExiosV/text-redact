@@ -1,2 +1,74 @@
 # text-redact
-Replace secrets, IBAN and card numbers in text with typed markers
+
+Replace secrets, IBAN and card numbers in text with typed markers.
+
+Each hit becomes `[REDACTED:<kind>]` and the count for each kind is returned.
+The library uses the Python standard library only (Python 3.11 or newer) and
+has no dependencies.
+
+## Install
+
+```sh
+pip install "text-redact @ git+https://github.com/ExiosV/text-redact@v0.1.0"
+```
+
+## API
+
+- `redact(text) -> (text, counts)`: replace all kinds and return the new text and a
+  `dict` with the count for each kind.
+- `redact_id(text) -> (text, counts)`: the same, but card numbers stay unchanged.
+  Use it for id-like fields.
+- `redact_text_fields(fields) -> (fields, counts)`: apply `redact` to each string value
+  of a mapping. Other values (for example `None` or numbers) stay as they are. The counts
+  are the totals.
+- `KINDS`: the tuple of kind names.
+- `PLACEHOLDER`: the marker format, `[REDACTED:{kind}]`.
+
+A second pass over redacted text changes nothing and counts nothing.
+
+## Kinds
+
+| Kind | What it finds | Notes |
+| --- | --- | --- |
+| `jwt` | a JSON Web Token that starts with `eyJ` and has three parts | |
+| `password` | a password key and its value | The key stays. Keys: `password`, `passwords`, `passwd`, `pwd`, `passphrase` and Russian forms. An unquoted value can be `Bearer <token>`, and the whole value becomes the marker. |
+| `iban` | an IBAN | The match must pass the mod-97 check. Groups can have one separator. |
+| `card` | a card number of 13 to 19 digits | The match must pass the Luhn check. `redact_id` does not touch it. |
+| `api_key` | a secret-like token: `ghp_`, `github_pat_`, `sk-`, `AKIA`, `xox[abp]-` prefixes | |
+| `private_key` | a PEM block: PKCS (`-----BEGIN ... PRIVATE KEY-----`) or PGP (`-----BEGIN PGP PRIVATE KEY BLOCK-----`) | The block runs to its `-----END ...-----` line. An unterminated block goes to the end of the text. |
+| `bearer` | the value of an `Authorization` header with `Bearer`, `Basic` or `Token`, or a value after the word `Bearer` | The prefix stays. The header form masks each value. The bare `Bearer` word is common in prose, so that form hits only when the value has a digit or 20 or more characters. |
+| `telegram_token` | a Telegram bot token: 8 or more digits, `:`, 35 token characters | |
+| `url_userinfo` | `user:password@` or `token@` after `scheme://` | The scheme and `@` stay. A password can hold `@`: the match takes the last `@` before `/`, white space, `<` or `>`. A query (`?`) or fragment (`#`) is not userinfo. |
+
+Separators between groups: one space, U+00A0, U+202F, U+2009, newline, hyphen,
+or one of U+2010 to U+2015.
+
+## Limits
+
+- Patterns are not complete. Secrets with other shapes pass through unchanged.
+- The patterns find shapes, not meaning. `password is required` becomes
+  `password is [REDACTED:password]`.
+- The text should be plain text, not an encoded or encrypted form.
+- The regular expressions have no nested quantifiers and run in linear time.
+  A test checks 1 MB hostile strings for each kind.
+- The bare `Bearer` limit (a digit or 20 or more characters) can miss a short
+  token with no digit. An `Authorization` header with any value is always a hit.
+- A URL userinfo hit needs an `@` after the user and password. Without `:`, the
+  user part stops at `/`, `?`, `#`, `<`, `>` and white space. With `:`, the
+  password stops only at `/`, white space, `<` and `>`, so a
+  password with an unencoded `/` is a miss. A wrong mask is possible for a host
+  with a port and no path: `http://localhost:8080?mail=a@b.com` is a hit.
+- A private key block is one hit. Text inside the block is not scanned again.
+
+## Development
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest -q
+.venv/bin/ruff check .
+```
+
+## License
+
+MIT, see `LICENSE`.
