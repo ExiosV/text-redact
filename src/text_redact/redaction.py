@@ -44,17 +44,17 @@ _PW_SEP = (
     r"|\s+[-\u2010-\u2015]\s+"
     r"|\s+(?:is|was|это|такой)\s+)"
 )
-_PW_VALUE = r"(\"[^\"]*\"|'[^']*'|bearer\s+[A-Za-z0-9._~+/=-]{8,}|[^\s]+)"
+_PW_VALUE = r"(\"[^\"]*\"|'[^']*'|bearer\s+[^\s]{8,}|[^\s]+)"
 _PASSWORD_RE = re.compile(_PW_KEY + _PW_SEP + _PW_VALUE, re.IGNORECASE)
 
 # A marker of ours, for example [REDACTED:password].
 _MARKER_RE = re.compile(r"\[REDACTED:[a-z_]+\]")
 
-# Secret-like tokens: GitHub token, GitHub fine-grained PAT, "sk-" key,
-# AWS access key id, Slack token.
+# Secret-like tokens: GitHub tokens (personal, OAuth, user, server, refresh),
+# GitHub fine-grained PAT, "sk-" key, AWS access key id, Slack token.
 _API_KEY_RE = re.compile(
     r"(?<![A-Za-z0-9_-])(?:"
-    r"ghp_[A-Za-z0-9]{20,}"
+    r"gh[pousr]_[A-Za-z0-9]{20,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
     r"|sk-[A-Za-z0-9_-]{20,}"
     r"|AKIA[0-9A-Z]{16}"
@@ -72,11 +72,12 @@ _PEM_END_RE = re.compile(r"-----END (?:(?:[A-Z]+ )*PRIVATE KEY|PGP PRIVATE KEY B
 # The value group is replaced. No white space run is unbounded in front of a
 # group, so a long run cannot cause slow backtracking.
 # A bare Bearer hit needs a digit in the value or 20 or more characters; the
-# code tests this in _mask_bearer.
+# code tests this in _mask_bearer. The value can hold ":", so "user:secret" is
+# one value and no tail stays.
 _AUTH_HEADER_RE = re.compile(
     r"(?i)(authorization[\"']?\s*[=:]\s*[\"']?(?:bearer|basic|token)\s+)([^\s\"',;}]+)"
 )
-_BEARER_RE = re.compile(r"(?i)(\bbearer\s+)([A-Za-z0-9._~+/=-]{8,})")
+_BEARER_RE = re.compile(r"(?i)(\bbearer\s+)([A-Za-z0-9._~+/=:-]{8,})")
 
 # Telegram bot token: 8 or more digits, ":", 35 token characters.
 _TELEGRAM_TOKEN_RE = re.compile(r"(?<!\d)\d{8,}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])")
@@ -388,9 +389,11 @@ def _redact(text: str, cards: bool) -> tuple[str, dict[str, int]]:
     result = _API_KEY_RE.sub(lambda m: _mask_api_key(m, counts), result)
     result = _PASSWORD_RE.sub(lambda m: _mask_password(m, counts), result)
     result = _AUTH_HEADER_RE.sub(lambda m: _mask_auth_header(m, counts), result)
-    result = _BEARER_RE.sub(lambda m: _mask_bearer(m, counts), result)
+    # The exact shapes go before the bare Bearer word. Otherwise the Bearer value
+    # can take only the first part of the secret, and the tail stays in the text.
     result = _TELEGRAM_TOKEN_RE.sub(lambda m: _mask_telegram_token(m, counts), result)
     result = _URL_USERINFO_RE.sub(lambda m: _mask_url_userinfo(m, counts), result)
+    result = _BEARER_RE.sub(lambda m: _mask_bearer(m, counts), result)
     result = _replace_iban(result, counts)
     if cards:
         result = _replace_cards(result, counts)

@@ -341,6 +341,7 @@ def test_text_around_failed_iban_heads_is_not_lost():
 def _fake_api_keys() -> list[str]:
     return [
         "ghp" + "_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",
+        *("gh" + letter + "_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8" for letter in "ousr"),
         "github_pat" + "_" + "11ABCDEFG0abcdefghij_klmnopqrstuvwxyz0123456789",
         "sk" + "-" + "proj" + "-abcdefghijklmnopqrstuvwxyz0123",
         "AKIA" + "IOSFODNN7EXAMPLE",
@@ -448,6 +449,26 @@ def test_bare_bearer_limit():
         out, counts = redact(text)
         assert out == expected, text
         assert counts["bearer"] == 1, text
+        twice, counts2 = redact(out)
+        assert twice == out and sum(counts2.values()) == 0, text
+
+
+def test_bearer_value_with_colon_leaves_no_tail():
+    telegram = _fake_telegram_token()
+    pair = "user12345" + ":" + "secretpass123456"
+    url = "https://user:" + "p1ssw!rd" + "@host"
+    for text, expected in (
+        (f"Bearer {telegram}", "Bearer [REDACTED:telegram_token]"),
+        (f"Authorization: Bearer {telegram}", "Authorization: Bearer [REDACTED:bearer]"),
+        (f"password: Bearer {telegram} end", "password: [REDACTED:password] end"),
+        (f"Bearer {pair} end", "Bearer [REDACTED:bearer] end"),
+        (f"password: Bearer {pair}", "password: [REDACTED:password]"),
+        (f"Bearer {url}", "Bearer https://[REDACTED:url_userinfo]@host"),
+        (f"password: Bearer {url}", "password: [REDACTED:password]"),
+        ("the bearer certificates: see below", "the bearer certificates: see below"),
+    ):
+        out, _counts = redact(text)
+        assert out == expected, text
         twice, counts2 = redact(out)
         assert twice == out and sum(counts2.values()) == 0, text
 

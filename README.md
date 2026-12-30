@@ -34,7 +34,7 @@ A second pass over redacted text changes nothing and counts nothing.
 | `password` | a password key and its value | The key stays. Keys: `password`, `passwords`, `passwd`, `pwd`, `passphrase` and Russian forms. An unquoted value can be `Bearer <token>`, and the whole value becomes the marker. |
 | `iban` | an IBAN | The match must pass the mod-97 check. Groups can have one separator. |
 | `card` | a card number of 13 to 19 digits | The match must pass the Luhn check. `redact_id` does not touch it. |
-| `api_key` | a secret-like token: `ghp_`, `github_pat_`, `sk-`, `AKIA`, `xox[abp]-` prefixes | |
+| `api_key` | a secret-like token: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `sk-`, `AKIA`, `xox[abp]-` prefixes | |
 | `private_key` | a PEM block: PKCS (`-----BEGIN ... PRIVATE KEY-----`) or PGP (`-----BEGIN PGP PRIVATE KEY BLOCK-----`) | The block runs to its `-----END ...-----` line. An unterminated block goes to the end of the text. |
 | `bearer` | the value of an `Authorization` header with `Bearer`, `Basic` or `Token`, or a value after the word `Bearer` | The prefix stays. The header form masks each value. The bare `Bearer` word is common in prose, so that form hits only when the value has a digit or 20 or more characters. |
 | `telegram_token` | a Telegram bot token: 8 or more digits, `:`, 35 token characters | |
@@ -49,8 +49,18 @@ or one of U+2010 to U+2015.
 - The patterns find shapes, not meaning. `password is required` becomes
   `password is [REDACTED:password]`.
 - The text should be plain text, not an encoded or encrypted form.
-- The regular expressions have no nested quantifiers and run in linear time.
-  A test checks 1 MB hostile strings for each kind.
+- The scan time grows linearly with the text. A test checks 1 MB hostile strings
+  for each kind.
+- `redact_text_fields` reads only the top level of the mapping. A string inside a
+  nested list or `dict` passes through unredacted.
+- `redact` and `redact_id` raise `TypeError` when the text is not a string.
+- An unquoted password value ends at the first white space, so the later words of
+  a passphrase stay. A bare `Bearer` value ends at the first character that is
+  not an ASCII letter, a digit or one of `. _ ~ + / = : -`.
+- An IBAN with letters or digits glued to its end is a miss, for example
+  `DE89370400440532013000abc`.
+- A card number must start with 2 to 6, and its first group must have 4 or more
+  digits. Other numbers stay, also when they pass the Luhn check.
 - The bare `Bearer` limit (a digit or 20 or more characters) can miss a short
   token with no digit. An `Authorization` header with any value is always a hit.
 - A URL userinfo hit needs an `@` after the user and password. Without `:`, the
