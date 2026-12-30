@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "components": {
+    "redaction": ["src/text_redact/redaction.py", "tests/test_redaction.py"],
+    "ci": [".github/workflows/**", "pyproject.toml", "ruff.toml", ".gitignore"],
+    "docs": ["README.md", "components.json", "LICENSE"]
+  },
+  "generated": [],
+  "contracts": []
+}
