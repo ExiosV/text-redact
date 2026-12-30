@@ -665,11 +665,20 @@ def test_hostile_strings_are_fast():
         "private_key": ("-----BEGIN " + "A" * 50) * (size // 61),
         "bearer": "Bearer " + ("a" * 7 + " ") * (size // 8),
         "telegram_token": "1" * size + ":",
+        "telegram_token_no_colon": "1" * size,
         "url_userinfo": "http://" + "x" * size,
     }
     assert {kind for kind in cases if kind in KINDS} == set(KINDS)
-    for kind, text in cases.items():
-        started = time.monotonic()
+
+    def seconds(text: str) -> float:
+        started = time.process_time()
         redact(text)
-        elapsed = time.monotonic() - started
-        assert elapsed < 2.0, (kind, elapsed)
+        return time.process_time() - started
+
+    # The test finds quadratic work, not a slow machine. For 8 times the text,
+    # linear work takes about 8 times longer and quadratic work 64 times longer.
+    for kind, text in cases.items():
+        small = min(seconds(text[: size // 8]) for _ in range(3))
+        full = seconds(text)
+        assert full < 10.0, (kind, full)
+        assert full < 24 * small + 0.2, (kind, small, full)
