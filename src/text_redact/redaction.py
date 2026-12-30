@@ -44,7 +44,15 @@ _PW_SEP = (
     r"|\s+[-\u2010-\u2015]\s+"
     r"|\s+(?:is|was|это|такой)\s+)"
 )
-_PW_VALUE = r"(\"[^\"]*\"|'[^']*'|bearer\s+[^\s]{8,}|[^\s]+)"
+# Our own marker is a complete value, so a second pass does not touch the
+# punctuation after it. Word characters glued to a closing quote belong to the
+# value. A Bearer value needs 8 or more characters or a digit.
+_PW_VALUE = (
+    r"(\[REDACTED:password\](?!\w)"
+    r"|\"[^\"]*\"\w*|'[^']*'\w*"
+    r"|bearer\s+(?:[^\s]{8,}|[^\s]{0,6}\d[^\s]*)"
+    r"|[^\s]+)"
+)
 _PASSWORD_RE = re.compile(_PW_KEY + _PW_SEP + _PW_VALUE, re.IGNORECASE)
 
 # A marker of ours, for example [REDACTED:password].
@@ -86,12 +94,14 @@ _TELEGRAM_TOKEN_RE = re.compile(r"(?<!\d)\d{8,}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-
 # replaced and the "@" stays.
 # - With ":": an optional user, ":", then the password. The password takes the
 #   last "@" before "/", white space, "<" or ">". It can hold ":" and "@".
-# - Without ":": a user without "/ @ ? # < > or white space. So "?email=a@b"
+# - Without ":": a user without "/ ? # < > or white space. So "?email=a@b"
 #   and "#x@y" are not userinfo.
+# - The user can hold "@", for example an e-mail address: user@mail:password@host.
+# - Our own marker is complete, so a second pass does not touch the text after it.
 # The scheme length is bounded, so a long word cannot cause slow backtracking.
 _URL_USERINFO_RE = re.compile(
     r"([A-Za-z][A-Za-z0-9+.-]{0,15}://)"
-    r"((?:[^\s/@:<>?#]*:[^\s/<>]+|[^\s/@<>?#]+))"
+    r"(\[REDACTED:url_userinfo\]|[^\s/:<>?#]*:[^\s/<>]+|[^\s/<>?#]+)"
     r"(@)"
 )
 
@@ -383,6 +393,19 @@ def _replace_cards(text: str, counts: dict[str, int]) -> str:
 def _redact(text: str, cards: bool) -> tuple[str, dict[str, int]]:
     if not isinstance(text, str):
         raise TypeError("text must be a string")
+    totals = {kind: 0 for kind in KINDS}
+    # A new marker can join two parts of the text into a new hit. So the pass runs
+    # again until it finds nothing. Each hit removes plain text or joins markers,
+    # so the loop ends.
+    while True:
+        text, counts = _redact_once(text, cards)
+        if not any(counts.values()):
+            return text, totals
+        for kind, count in counts.items():
+            totals[kind] += count
+
+
+def _redact_once(text: str, cards: bool) -> tuple[str, dict[str, int]]:
     counts = {kind: 0 for kind in KINDS}
     result = _replace_private_keys(text, counts)
     result = _JWT_RE.sub(lambda m: _mask_jwt(m, counts), result)

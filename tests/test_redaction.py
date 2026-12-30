@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import random
 import time
 
 import pytest
@@ -469,6 +470,46 @@ def test_bearer_value_with_colon_leaves_no_tail():
     ):
         out, _counts = redact(text)
         assert out == expected, text
+        twice, counts2 = redact(out)
+        assert twice == out and sum(counts2.values()) == 0, text
+
+
+def test_text_after_a_marker_stays_on_the_second_pass():
+    pw = "[REDACTED:password]"
+    for text, expected, hits in (
+        ('{"password": "hunter2", "user": "bob"}', '{"password": ' + pw + ', "user": "bob"}', 1),
+        ('{"password":"hunter2","user":"bob"}', '{"password":' + pw + ',"user":"bob"}', 1),
+        ('{"password": "hunter2"}', '{"password": ' + pw + "}", 1),
+        ('password: "hunter2";', "password: " + pw + ";", 1),
+        ('password: "hunter2"tail.', "password: " + pw + ".", 1),
+        # A marker does not hide a new secret after it.
+        ("password:" + pw + ",password:new1", "password:" + pw + ",password:" + pw, 1),
+        ("password: Bearer abc1234", "password: " + pw, 1),
+        # A user that is an e-mail address, and more than one "@".
+        ("https://bob@mail.example:pw1@host/x", "https://[REDACTED:url_userinfo]@host/x", 1),
+        ("https://token@@host", "https://[REDACTED:url_userinfo]@host", 1),
+        ("https://token@host?a:b@c", "https://[REDACTED:url_userinfo]@host?a:b@c", 1),
+        # The card marker makes a word boundary before "bearer".
+        ("4111 1111 1111 1111bearer abc12345", "[REDACTED:card]bearer [REDACTED:bearer]", 2),
+    ):
+        out, counts = redact(text)
+        assert out == expected, text
+        assert sum(counts.values()) == hits, text
+        twice, counts2 = redact(out)
+        assert twice == out and sum(counts2.values()) == 0, text
+
+
+def test_second_pass_is_empty_for_random_mixes():
+    parts = (
+        *("password", '"password"', "pwd", ":", "=", ": ", " is ", " - ", '"', "'", '"x1"', "'hunter2'"),
+        *("Bearer ", "Authorization: ", "Basic ", "https://u:p@h/x", "https://", "user:pw@", "@", "?", "#", "/"),
+        *("DE89 3704 0044 0532 0130 00", "4111 1111 1111 1111", ",", ";", "}", "]", ".", "!", " ", "\n"),
+        *("abc", "abc12345", "7", "-", "_", "[REDACTED:password]", "[REDACTED:jwt]"),
+    )
+    rng = random.Random(7)
+    for _ in range(20_000):
+        text = "".join(rng.choice(parts) for _ in range(rng.randint(2, 8)))
+        out, _counts = redact(text)
         twice, counts2 = redact(out)
         assert twice == out and sum(counts2.values()) == 0, text
 
