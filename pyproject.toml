@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "text-redact"
-version = "0.1.0"
+version = "0.1.1"
 description = "Replace secrets, IBAN and card numbers in text with typed markers"
 readme = "README.md"
 license = { text = "MIT" }

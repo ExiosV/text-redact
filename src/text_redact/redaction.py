@@ -28,7 +28,8 @@ from typing import Any
 
 PLACEHOLDER = "[REDACTED:{kind}]"
 
-_JWT_RE = re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])")
+# The signature can be empty (an unsecured JWT: two parts and a final dot).
+_JWT_RE = re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])")
 
 # One separator between groups.
 _SEP = r"[ \u00a0\u202f\u2009\n\-\u2010-\u2015]"
@@ -39,27 +40,53 @@ _SEP_RE = re.compile(_SEP)
 # "=>"), a dash with white space around it, or a spoken link word, also with ":"
 # or a dash after it. The operator is taken in full. Otherwise its second
 # character becomes the "value" and the secret stays. For the same reason a
-# string type name ("password: str = ...") and a YAML block sign ("|", ">") are
-# part of the separator. The quote after the key can be escaped (JSON in JSON).
-# A quoted value ends at its closing quote; an escaped quote does not end it.
-# Unquoted or unterminated text goes up to the next white space.
+# string type name ("password: str = ...", "Optional[str]", "str | None") and a
+# YAML block sign ("|", ">") are part of the separator. The quote after the key
+# can be escaped (JSON in JSON) or curly, and it can come before a link word or
+# a dash (the "password" is "x").
+# A quoted value ends at its closing quote; an escaped quote does not end it, and
+# a doubled quote ("it''s") stays inside. Unquoted or unterminated text goes up
+# to the next white space.
 _PW_KEY = r"(passphrase|passwords|password|passwd|pwd|паролем|пароля|пароли|пароль)"
 _PW_DASH = r"\s+[-\u2010-\u2015]\s+"
+_PW_STR = r"(?:str|string|bytes)"
+_PW_TYPE = (
+    r"(?:" + _PW_STR + r"|optional\[\s*" + _PW_STR + r"\s*\]"
+    r"|" + _PW_STR + r"\s*\|\s*none|none\s*\|\s*" + _PW_STR + r")"
+)
 _PW_SEP = (
-    r"((?:\\{0,7}[\"'])?\s*(?::\s*(?:str|string|bytes)\s*=|[:?+!]?={1,3}>?|:)\s*"
+    r"((?:\\{0,7}[\"'\u201d\u2019\u00bb])?(?:"
+    r"\s*(?::\s*" + _PW_TYPE + r"\s*=|[:?+!]?={1,3}>?|:)\s*"
     r"(?:[|>][+-]?\d?[ \t]*\r?\n\s*)?"
-    r"|" + _PW_DASH + r"|\s+(?:is|was|это|такой)(?:\s*[:=]\s*|" + _PW_DASH + r"|\s+))"
+    r"|" + _PW_DASH + r"|\s+(?:is|was|это|такой)(?:\s*[:=]\s*|" + _PW_DASH + r"|\s+)))"
 )
 # Our own marker is a complete value, so a second pass does not touch the
 # punctuation after it. Word characters glued to a closing quote belong to the
 # value. A Bearer value needs 8 or more characters or a digit.
+# - A straight quoted value takes "\x" as an escape and a doubled quote as one
+#   quote. The groups are possessive: an unterminated value is scanned once.
+# - An escaped quoted value (JSON in JSON, 1 to 7 backslashes) ends at the same
+#   escaped quote. A quote with more backslashes in front of it does not end it.
+# - A curly or angle quoted value ends at the matching closing quote. The
+#   opening quote cannot be inside, so an unterminated value is not scanned to
+#   the end of the text again by each later key.
 _PW_VALUE = (
     r"(\[REDACTED:password\](?!\w)"
-    r"|\"[^\"\\]*(?:\\[\s\S][^\"\\]*)*\"\w*|'[^'\\]*(?:\\[\s\S][^'\\]*)*'\w*"
+    r"|\"[^\"\\]*+(?:(?:\\[\s\S]|\"\")[^\"\\]*+)*+\"\w*"
+    r"|'[^'\\]*+(?:(?:\\[\s\S]|'')[^'\\]*+)*+'\w*"
+    r"|(?P<bs>\\{1,7})(?P<q>[\"'])[\s\S]*?(?<!\\)(?P=bs)(?P=q)\w*"
+    r"|\u201c[^\u201c\u201d]*\u201d\w*|\u2018[^\u2018\u2019]*\u2019\w*|\u00ab[^\u00ab\u00bb]*\u00bb\w*"
     r"|bearer\s+(?:[^\s]{8,}|[^\s]{0,6}\d[^\s]*)"
     r"|[^\s]+)"
 )
 _PASSWORD_RE = re.compile(_PW_KEY + _PW_SEP + _PW_VALUE, re.IGNORECASE)
+
+# A command line option with a space: --password <value>. The key is the full
+# option name, so --password-file and --password-stdin do not match. A next
+# word that starts with "-" is another option, not a value.
+_PASSWORD_OPTION_RE = re.compile(
+    r"(?<![\w-])(--(?:password|passwd|pwd|passphrase))([ \t]+)(?!-)" + _PW_VALUE, re.IGNORECASE
+)
 
 # A marker of ours, for example [REDACTED:password].
 _MARKER_RE = re.compile(r"\[REDACTED:[a-z_]+\]")
@@ -419,6 +446,7 @@ def _redact_once(text: str, cards: bool) -> tuple[str, dict[str, int]]:
     result = _JWT_RE.sub(lambda m: _mask_jwt(m, counts), result)
     result = _API_KEY_RE.sub(lambda m: _mask_api_key(m, counts), result)
     result = _PASSWORD_RE.sub(lambda m: _mask_password(m, counts), result)
+    result = _PASSWORD_OPTION_RE.sub(lambda m: _mask_password(m, counts), result)
     result = _AUTH_HEADER_RE.sub(lambda m: _mask_auth_header(m, counts), result)
     # The exact shapes go before the bare Bearer word. Otherwise the Bearer value
     # can take only the first part of the secret, and the tail stays in the text.

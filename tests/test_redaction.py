@@ -709,6 +709,302 @@ def test_type_error_on_non_string():
         redact(None)  # type: ignore[arg-type]
 
 
+MARK = "[REDACTED:password]"
+
+
+def _twice_is_empty(out: str) -> None:
+    twice, counts = redact(out)
+    assert twice == out, out
+    assert sum(counts.values()) == 0, (out, counts)
+
+
+@pytest.mark.parametrize("depth", range(1, 8))
+def test_escaped_quoted_value_with_space_ends_at_the_same_escaped_quote(depth):
+    bs = "\\" * depth
+    deeper = "\\" * (depth + 1)
+    text = f'{{"b": "{bs}"password{bs}": {bs}"hun ter{bs}", {bs}"user{bs}": {bs}"bob smith{bs}"}}'
+    out, counts = redact(text)
+    assert out == f'{{"b": "{bs}"password{bs}": {MARK}, {bs}"user{bs}": {bs}"bob smith{bs}"}}'
+    assert counts["password"] == 1
+    _twice_is_empty(out)
+    # A quote with more backslashes in front of it is inside the value.
+    text = f'{bs}"password{bs}": {bs}"hun {deeper}"ter x{bs}" tail'
+    out, counts = redact(text)
+    assert out == f'{bs}"password{bs}": {MARK} tail'
+    assert counts["password"] == 1
+    _twice_is_empty(out)
+
+
+def test_escaped_quoted_value_other_cases():
+    for text, expected in (
+        (r"\'password\': \'hun ter\' z", "\\'password\\': " + MARK + " z"),
+        (r"password=\"hun ter\"tail z", "password=" + MARK + " z"),
+        (r"password: \"hun ter z", "password: " + MARK + " ter z"),
+    ):
+        out, counts = redact(text)
+        assert out == expected, text
+        assert counts["password"] == 1
+        _twice_is_empty(out)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        r'He wrote \"hello world\" in the note.',
+        r'a password \"hello world\" example',
+        r'the password policy: \"must be long\" is not a value',
+    ],
+)
+def test_escaped_quotes_in_prose_are_not_touched(prose):
+    out, counts = redact(prose)
+    assert out == prose
+    assert sum(counts.values()) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('the "password" is "hun ter" ok', 'the "password" is ' + MARK + " ok"),
+        ('the "password" was hunter2 ok', 'the "password" was ' + MARK + " ok"),
+        ("the 'password' is 'hun ter' ok", "the 'password' is " + MARK + " ok"),
+        ('the "password" is: hunter2 ok', 'the "password" is: ' + MARK + " ok"),
+        ('"password" - hunter2 ok', '"password" - ' + MARK + " ok"),
+        ('"password" \u2014 "hun ter" ok', '"password" \u2014 ' + MARK + " ok"),
+        ('"пароль" это qwerty1 ok', '"пароль" это ' + MARK + " ok"),
+        ("\u201cpassword\u201d is \u201chun ter\u201d ok", "\u201cpassword\u201d is " + MARK + " ok"),
+        ("\u201cpassword\u201d: hunter2 ok", "\u201cpassword\u201d: " + MARK + " ok"),
+        (r'\"password\" is \"hun ter\" ok', r"\"password\" is " + MARK + " ok"),
+    ],
+)
+def test_quoted_key_with_link_word_or_dash(text, expected):
+    out, counts = redact(text)
+    assert out == expected
+    assert counts["password"] == 1
+    _twice_is_empty(out)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        'the "password" button is blue',
+        'Use the "password" field.',
+        '"password" and "user" fields',
+        'the "password" is',
+        'a "password" -',
+        'the "password"- is fine',
+        "the 'password' key",
+    ],
+)
+def test_quoted_key_in_prose_is_not_touched(prose):
+    out, counts = redact(prose)
+    assert out == prose
+    assert sum(counts.values()) == 0
+
+
+@pytest.mark.parametrize("key", ["password", "passwd", "pwd", "passphrase", "PASSWORD", "Password"])
+@pytest.mark.parametrize(
+    ("value", "tail"),
+    [("hunter2", " next"), ('"hun ter"', " next"), ("'hun ter'", " next"), ("hunter2", ""), ("hunter2", "\nnext")],
+)
+def test_command_line_option_with_a_space(key, value, tail):
+    out, counts = redact(f"run --{key} {value}{tail}")
+    assert out == f"run --{key} {MARK}{tail}"
+    assert counts["password"] == 1
+    _twice_is_empty(out)
+    # Tabs are separators too.
+    out, counts = redact(f"--{key}\t{value}{tail}")
+    assert out == f"--{key}\t{MARK}{tail}"
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "--password-file /etc/secret.txt",
+        "--password-stdin",
+        "cat x | docker login --password-stdin",
+        "--password -x next",
+        "--password --user bob",
+        "--pwd -",
+        "--password",
+        "--password ",
+        "--password\nhunter2",
+        "tool --db-password hunter2",
+        "tool --passwords hunter2",
+        "tool x--password hunter2",
+        "tool ---password hunter2",
+        "tool -password hunter2",
+        "the flag --passwordless is new",
+    ],
+)
+def test_command_line_option_is_not_touched(prose):
+    out, counts = redact(prose)
+    assert out == prose
+    assert sum(counts.values()) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("password: \u201chun ter\u201d next", "password: " + MARK + " next"),
+        ("password: \u2018hun ter\u2019 next", "password: " + MARK + " next"),
+        ("password: \u00abhun ter\u00bb next", "password: " + MARK + " next"),
+        ("password: \u201chun ter\u201dtail next", "password: " + MARK + " next"),
+        ("\u201cpassword\u201d: \u201chun ter\u201d, x", "\u201cpassword\u201d: " + MARK + ", x"),
+        ("\u00abpassword\u00bb = \u00abhun ter\u00bb.", "\u00abpassword\u00bb = " + MARK + "."),
+        # The closing quote must match the opening one: the value ends at white space.
+        ("password: \u201chun ter\u00bb next", "password: " + MARK + " ter\u00bb next"),
+        ("password: \u00abhun ter\u201d next", "password: " + MARK + " ter\u201d next"),
+        # An opening quote inside does not end the value, an unterminated value ends at white space.
+        ("password: \u201chun \u201cter\u201d next", "password: " + MARK + " \u201cter\u201d next"),
+        ("password: \u201chun ter next", "password: " + MARK + " ter next"),
+    ],
+)
+def test_curly_and_angle_quoted_values(text, expected):
+    out, counts = redact(text)
+    assert out == expected
+    assert counts["password"] == 1
+    _twice_is_empty(out)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "He said \u201cthe password policy\u201d and \u00abthe key\u00bb are fine.",
+        "a \u201cpassword\u201d field and \u00abpassword\u00bb field",
+        "\u201cWhat is it?\u201d she asked about the pass.",
+    ],
+)
+def test_curly_quotes_in_prose_are_not_touched(prose):
+    out, counts = redact(prose)
+    assert out == prose
+    assert sum(counts.values()) == 0
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Optional[str]",
+        "Optional[string]",
+        "Optional[bytes]",
+        "optional[ str ]",
+        "str | None",
+        "str|None",
+        "bytes | None",
+        "None | str",
+        "None|bytes",
+    ],
+)
+@pytest.mark.parametrize("value", ["hunter2", '"hun ter"', "'hun ter'"])
+def test_optional_type_names_before_the_equals_sign(annotation, value):
+    out, counts = redact(f"password: {annotation} = {value}\nnext")
+    assert out == f"password: {annotation} = {MARK}\nnext"
+    assert counts["password"] == 1
+    _twice_is_empty(out)
+    out, counts = redact(f"pwd:{annotation}={value} next")
+    assert out == f"pwd:{annotation}={MARK} next"
+    _twice_is_empty(out)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "name: Optional[str] = None",
+        "token: str | None = None",
+        "def f(user: Optional[str] = None, count: int = 0): pass",
+        "Optional[str] and str | None are type names",
+    ],
+)
+def test_optional_type_names_without_a_password_key_are_not_touched(prose):
+    out, counts = redact(prose)
+    assert out == prose
+    assert sum(counts.values()) == 0
+
+
+def test_jwt_with_an_empty_signature():
+    full = _make_jwt()
+    token = full.rsplit(".", 1)[0] + "."
+    for text, expected in (
+        (f"token {token} end", "token [REDACTED:jwt] end"),
+        (token, "[REDACTED:jwt]"),
+        (f"Bearer {token}", "Bearer [REDACTED:jwt]"),
+        (f"{{\"t\": \"{token}\"}}", '{"t": "[REDACTED:jwt]"}'),
+        # A sentence dot after a full token stays outside the match.
+        (f"see {full}.", "see [REDACTED:jwt]."),
+    ):
+        out, counts = redact(text)
+        assert out == expected, text
+        assert counts["jwt"] == 1
+        _twice_is_empty(out)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "the prefix eyJ is common",
+        "eyJhbGciOi.eyJzdWIiOi is two parts without a final dot",
+        "eyJhbGciOi. is one part",
+        "xeyJhbGciOi.eyJzdWIiOi. is glued to a word",
+        "eyJ.eyJ. has no characters",
+    ],
+)
+def test_jwt_look_alikes_are_not_touched(prose):
+    out, counts = redact(prose)
+    assert out == prose
+    assert sum(counts.values()) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("password: 'it''s a secret' next", "password: " + MARK + " next"),
+        ("password = 'a''b'", "password = " + MARK),
+        ("password='it''s a ''b'' c'tail next", "password=" + MARK + " next"),
+        ('"password": "a""b c" next', '"password": ' + MARK + " next"),
+        ("password: '''a b'''", "password: " + MARK),
+        ("password: 'it''s", "password: " + MARK),
+        ("password: 'a' 'b c'", "password: " + MARK + " 'b c'"),
+        ("password: '' next", "password: " + MARK + " next"),
+        ("password: 'a\\'b c' next", "password: " + MARK + " next"),
+    ],
+)
+def test_doubled_quote_inside_a_quoted_value(text, expected):
+    out, counts = redact(text)
+    assert out == expected
+    assert counts["password"] == 1
+    _twice_is_empty(out)
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "He said 'it''s fine' about the policy.",
+        "The words don''t and can''t are written with two quotes.",
+        "SELECT 'it''s' FROM t WHERE name = 'x'",
+    ],
+)
+def test_doubled_quotes_in_prose_are_not_touched(prose):
+    out, counts = redact(prose)
+    assert out == prose
+    assert sum(counts.values()) == 0
+
+
+def test_second_pass_is_empty_for_random_mixes_of_the_new_forms():
+    bs = "\\"
+    parts = (
+        *("password", '"password"', "\u201cpassword\u201d", "--password ", "--pwd\t", "--password-file ", "-"),
+        *(" is ", " - ", ": ", " = ", "=", ":", "Optional[str]", "str | None", " | ", "None"),
+        *(bs + '"', bs * 2 + '"', bs * 3 + '"', bs + "'", '"', "'", "''", '""', "\u201c", "\u201d", "\u00ab", "\u00bb"),
+        *("\u2018", "\u2019", "eyJa", "eyJa.b.", "eyJa.b.c", ".", "hun ter", "hunter2"),
+        *(" ", "\n", "[REDACTED:password]"),
+    )
+    rng = random.Random(11)
+    for _ in range(30_000):
+        text = "".join(rng.choice(parts) for _ in range(rng.randint(2, 9)))
+        out, _counts = redact(text)
+        twice, counts2 = redact(out)
+        assert twice == out and sum(counts2.values()) == 0, text
+
+
 def test_hostile_strings_are_fast():
     size = 1024 * 1024
     cases = {
@@ -729,6 +1025,35 @@ def test_hostile_strings_are_fast():
         "telegram_token_no_colon": "1" * size,
         "url_userinfo": "http://" + "x" * size,
     }
+
+    def repeat(chunk: str, prefix: str = "") -> str:
+        """Return a text of about ``size`` characters: the prefix and the chunk many times."""
+        return prefix + chunk * ((size - len(prefix)) // len(chunk))
+
+    bs = "\\"
+    # Forms of version 0.1.1. A prefix keeps its text in step with the chunk, so the
+    # cut at 1/8 of the text ends at the same point of the chunk as the full text.
+    cases |= {
+        "escaped_quote_open": repeat("password=" + bs + '"a '),
+        "escaped_quote_unterminated": repeat("a ", "password=" + bs + '"'),
+        "escaped_quote_depths": repeat("".join("password=" + bs * depth + '"x ' for depth in range(1, 8))),
+        "escaped_quote_deeper_closers": repeat(bs * 2 + '"', "password=" + bs + '"'),
+        "quoted_key_link_word": repeat('"password" is '),
+        "quoted_key_spaces": '"password" is' + " " * size,
+        "option": repeat("--password "),
+        "option_quote": repeat('--passwd "'),
+        "option_spaces": "--pwd" + " " * size,
+        "curly_open": repeat("password=\u201c"),
+        "curly_open_text": repeat("a ", "password=\u201c"),
+        "curly_open_kinds": repeat("password=\u201cx password=\u00abx password=\u2018x "),
+        "type_optional": repeat("password: Optional["),
+        "type_union": repeat("password: str |"),
+        "jwt_empty_signature": repeat("eyJa.b."),
+        "doubled_quote_open": repeat("''", "password='"),
+        "doubled_quote_text": repeat("''b ", "password='a "),
+        "doubled_quote_keys_open": repeat("x password=''", "password='"),
+        "doubled_dquote_text": repeat('""b ', 'password="a '),
+    }
     assert {kind for kind in cases if kind in KINDS} == set(KINDS)
 
     def seconds(text: str) -> float:
@@ -742,4 +1067,4 @@ def test_hostile_strings_are_fast():
         small = min(seconds(text[: size // 8]) for _ in range(3))
         full = seconds(text)
         assert full < 10.0, (kind, full)
-        assert full < 24 * small + 0.2, (kind, small, full)
+        assert full < 24 * small + 0.05, (kind, small, full)
